@@ -5,42 +5,66 @@ from groq import Groq
 
 
 class StudyPackWorkflow:
-def __init__(self, api_key=None, model="openai/gpt-oss-20b"):
+
+    def __init__(self, api_key=None, model="openai/gpt-oss-20b"):
 
         api_key = api_key or os.getenv("GROQ_API_KEY")
 
         if not api_key:
             raise ValueError("Groq API key is missing.")
 
-        self.client = Groq(api_key=api_key)
-        self.model = model
+        self.client = Groq(
+            api_key=api_key,
+            max_retries=0,
+            timeout=120.0
+        )
+
         self.context = {}
         self.logs = []
 
-    # -----------------------------------
-    # CORE AI FUNCTION WITH ERROR HANDLING
-    # -----------------------------------
+        available_models = [
+            m.id for m in self.client.models.list().data
+        ]
+
+        preferred_models = [
+            model,
+            "openai/gpt-oss-20b",
+            "openai/gpt-oss-120b"
+        ]
+
+        self.model = next(
+            (
+                m for m in preferred_models
+                if m in available_models
+            ),
+            None
+        )
+
+        if self.model is None:
+            raise RuntimeError(
+                "No supported AI model is available."
+            )
+
+    # ===================================
+    # CORE AI FUNCTION
+    # ===================================
 
     def call_ai(self, stage, prompt, retries=2):
 
         for attempt in range(retries + 1):
 
             try:
-
                 response = self.client.chat.completions.create(
                     model=self.model,
                     messages=[
                         {
                             "role": "system",
-                            "content": """
-                            You are an expert educational AI assistant.
-                            Generate accurate, well-organized,
-                            student-friendly educational content.
-
-                            Follow the requested format.
-                            Use clear headings, examples and explanations.
-                            Do not invent facts or references.
-                            """
+                            "content": (
+                                "You are an expert educational AI "
+                                "assistant. Generate accurate, clear, "
+                                "structured and student-friendly "
+                                "study material using Markdown."
+                            )
                         },
                         {
                             "role": "user",
@@ -48,13 +72,17 @@ def __init__(self, api_key=None, model="openai/gpt-oss-20b"):
                         }
                     ],
                     temperature=0.4,
-                    max_tokens=4000
+                    max_completion_tokens=8000
                 )
 
-                result = response.choices[0].message.content
+                choice = response.choices[0]
+                result = choice.message.content
 
                 if not result or not result.strip():
-                    raise ValueError("AI returned an empty response.")
+                    raise ValueError("Empty AI response.")
+
+                if choice.finish_reason == "length":
+                    raise ValueError("AI response was truncated.")
 
                 self.logs.append({
                     "stage": stage,
@@ -66,6 +94,25 @@ def __init__(self, api_key=None, model="openai/gpt-oss-20b"):
 
             except Exception as e:
 
+                status_code = getattr(e, "status_code", None)
+
+                permanent_error = status_code in (
+                    400, 401, 403, 404, 422
+                )
+
+                if permanent_error or attempt == retries:
+
+                    self.logs.append({
+                        "stage": stage,
+                        "status": "Failed",
+                        "attempt": attempt + 1,
+                        "error": str(e)
+                    })
+
+                    raise RuntimeError(
+                        f"{stage} failed: {e}"
+                    ) from e
+
                 self.logs.append({
                     "stage": stage,
                     "status": "Retrying",
@@ -73,261 +120,248 @@ def __init__(self, api_key=None, model="openai/gpt-oss-20b"):
                     "error": str(e)
                 })
 
-                if attempt == retries:
-                    self.logs.append({
-                        "stage": stage,
-                        "status": "Failed",
-                        "error": str(e)
-                    })
-
-                    raise RuntimeError(
-                        f"{stage} failed after {retries + 1} attempts: {e}"
-                    ) from e
-
                 time.sleep(2 ** attempt)
 
-    # -----------------------------------
+    # ===================================
     # STAGE 1: PLANNING AGENT
-    # -----------------------------------
+    # ===================================
 
     def planning_agent(self, user_input):
 
+        self.context["user_input"] = user_input
+
         prompt = f"""
-        You are an expert instructional designer.
+        Act as an expert instructional designer.
 
-        Create a personalized study plan.
-
-        STUDENT INFORMATION:
+        Student information:
         Topic: {user_input['topic']}
         Education Level: {user_input['level']}
-        Learning Goals: {user_input['goals']}
         Difficulty: {user_input['difficulty']}
-        Study Duration: {user_input['duration']}
+        Duration: {user_input['duration']}
         Learning Style: {user_input['learning_style']}
+        Learning Goals: {user_input['goals']}
 
-        TASK:
+        Create a personalized study plan containing:
 
-        1. Identify the main learning objectives.
-        2. Divide the topic into logical subtopics.
-        3. Arrange subtopics in learning order.
-        4. Identify important concepts.
-        5. Recommend a study strategy.
-        6. Estimate time for each section.
+        1. Learning objectives
+        2. Important topics and subtopics
+        3. Recommended learning sequence
+        4. Time allocation
+        5. Study strategies
+        6. Expected learning outcomes
 
-        Generate a structured study plan in Markdown.
+        Format the response using Markdown.
         """
 
         result = self.call_ai("Planning Agent", prompt)
 
-        self.context["user_input"] = user_input
         self.context["study_plan"] = result
 
         return result
 
-    # -----------------------------------
+    # ===================================
     # STAGE 2: CONTENT GENERATION AGENT
-    # -----------------------------------
+    # ===================================
 
     def content_agent(self):
 
         prompt = f"""
-        You are an expert educational content generator.
+        Act as an expert educational content generator.
 
-        STUDENT REQUIREMENTS:
+        Student information:
         {self.context['user_input']}
 
-        STUDY PLAN:
+        Study plan:
         {self.context['study_plan']}
 
-        TASK:
+        Generate personalized study material containing:
 
-        Generate comprehensive study material following
-        the study plan.
+        1. Introduction
+        2. Detailed explanations
+        3. Important definitions
+        4. Key concepts
+        5. Practical examples
+        6. Real-world applications
+        7. Summary and key takeaways
 
-        Include:
+        Follow the student's education level,
+        difficulty and learning preferences.
 
-        1. Introduction to the topic.
-        2. Detailed explanations of each subtopic.
-        3. Important definitions.
-        4. Key concepts and principles.
-        5. Practical examples.
-        6. Real-world applications.
-        7. Important takeaways.
-
-        Adapt the language and depth to the student's
-        education level and difficulty preference.
-
-        Use Markdown headings and bullet points.
+        Use clear Markdown formatting.
         """
 
-        result = self.call_ai("Content Generation Agent", prompt)
+        result = self.call_ai(
+            "Content Generation Agent",
+            prompt
+        )
 
         self.context["study_content"] = result
 
         return result
 
-    # -----------------------------------
+    # ===================================
     # STAGE 3: ASSESSMENT AGENT
-    # -----------------------------------
+    # ===================================
 
     def assessment_agent(self):
 
         prompt = f"""
-        You are an educational assessment specialist.
+        Act as an educational assessment specialist.
 
-        STUDENT LEVEL:
-        {self.context['user_input']['level']}
+        Student information:
+        {self.context['user_input']}
 
-        LEARNING OBJECTIVES:
+        Study plan:
         {self.context['study_plan']}
 
-        STUDY CONTENT:
+        Study content:
         {self.context['study_content']}
 
-        TASK:
+        Generate:
 
-        Create an assessment based on the study material.
+        1. Five multiple-choice questions
+        2. Five short-answer questions
+        3. Two critical-thinking questions
+        4. Complete answer key
+        5. Explanations for correct answers
 
-        Include:
+        Make sure all questions are relevant
+        to the study material and learning objectives.
 
-        1. 5 Multiple Choice Questions.
-        2. 5 Short Answer Questions.
-        3. 2 Critical Thinking Questions.
-        4. Correct answers for all questions.
-        5. Brief explanations of the answers.
-
-        Make questions relevant to the learning objectives.
-
-        Put the answer key in a separate section at the end.
+        Place answers in a separate section.
         """
 
-        result = self.call_ai("Assessment Agent", prompt)
+        result = self.call_ai(
+            "Assessment Agent",
+            prompt
+        )
 
         self.context["assessment"] = result
 
         return result
 
-    # -----------------------------------
+    # ===================================
     # STAGE 4: REVIEW AGENT
-    # -----------------------------------
+    # ===================================
 
     def review_agent(self):
 
         prompt = f"""
-        You are a strict educational quality reviewer.
+        Act as a strict educational quality reviewer.
 
-        Review the complete study pack.
+        Student information:
+        {self.context['user_input']}
 
-        STUDY PLAN:
+        Study plan:
         {self.context['study_plan']}
 
-        STUDY CONTENT:
+        Study content:
         {self.context['study_content']}
 
-        ASSESSMENT:
+        Assessment:
         {self.context['assessment']}
 
-        CHECK THE FOLLOWING:
+        Review the complete study pack for:
 
-        1. Does the content cover the learning objectives?
-        2. Are explanations clear and understandable?
-        3. Are important concepts missing?
-        4. Are examples relevant?
-        5. Do assessment questions match the content?
-        6. Are answer keys consistent with the questions?
-        7. Is the difficulty appropriate for the student?
-        8. Are there contradictions or obvious factual errors?
+        1. Apparent factual accuracy
+        2. Completeness
+        3. Clarity
+        4. Relevance
+        5. Appropriate difficulty
+        6. Assessment quality
+        7. Answer consistency
+        8. Missing concepts
 
         Provide:
 
-        - Quality score out of 10.
-        - Identified weaknesses.
-        - Missing information.
-        - Suggested corrections.
-        - Sections that need improvement.
+        - Quality score out of 10
+        - Strengths
+        - Weaknesses
+        - Suggested improvements
+        - Required corrections
 
-        Be critical and specific.
-        Do not claim that facts are verified against
-        external sources.
+        Do not claim external fact verification.
         """
 
-        result = self.call_ai("Review Agent", prompt)
+        result = self.call_ai(
+            "Review Agent",
+            prompt
+        )
 
         self.context["review_report"] = result
 
         return result
 
-    # -----------------------------------
+    # ===================================
     # STAGE 5: REFINEMENT AGENT
-    # -----------------------------------
+    # ===================================
 
     def refinement_agent(self):
 
         prompt = f"""
-        You are an expert educational content editor.
+        Act as an expert educational content editor.
 
-        Your task is to improve the study pack using
-        the review feedback.
+        Student information:
+        {self.context['user_input']}
 
-        ORIGINAL STUDY PLAN:
+        Original study plan:
         {self.context['study_plan']}
 
-        ORIGINAL STUDY CONTENT:
+        Original study content:
         {self.context['study_content']}
 
-        ORIGINAL ASSESSMENT:
+        Original assessment:
         {self.context['assessment']}
 
-        REVIEW FEEDBACK:
+        Review feedback:
         {self.context['review_report']}
 
-        TASK:
+        Improve the complete study pack using
+        the review feedback.
 
-        1. Correct identified weaknesses.
-        2. Improve unclear explanations.
-        3. Add missing concepts where necessary.
-        4. Improve examples.
-        5. Align questions with learning objectives.
-        6. Correct inconsistent answer keys.
-        7. Preserve useful original content.
+        Correct errors, improve explanations,
+        add missing concepts and improve assessments.
 
-        OUTPUT THE FINAL STUDY PACK IN THIS STRUCTURE:
+        Preserve all useful content and questions.
+
+        Generate the final study pack using:
 
         # Personalized Study Pack
 
         ## 1. Learning Objectives
-
         ## 2. Study Plan
-
         ## 3. Detailed Study Notes
-
         ## 4. Important Definitions
-
         ## 5. Practical Examples
-
         ## 6. Key Takeaways
-
         ## 7. Practice Assessment
-
         ## 8. Answer Key and Explanations
+        ## 9. Study Recommendations
 
-        ## 9. Final Study Recommendations
-
-        Make the final output complete, organized,
-        and appropriate for the student.
+        Return the complete refined study pack.
         """
 
-        result = self.call_ai("Refinement Agent", prompt)
+        result = self.call_ai(
+            "Refinement Agent",
+            prompt
+        )
 
         self.context["final_study_pack"] = result
 
         return result
 
-    # -----------------------------------
+    # ===================================
     # COMPLETE WORKFLOW EXECUTION
-    # -----------------------------------
+    # ===================================
 
-    def generate_study_pack(self, user_input, progress_callback=None):
+    def generate_study_pack(
+        self,
+        user_input,
+        progress_callback=None
+    ):
+
+        self.context = {}
+        self.logs = []
 
         stages = [
             ("Planning", self.planning_agent),
