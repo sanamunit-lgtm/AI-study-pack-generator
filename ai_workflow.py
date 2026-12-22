@@ -5,8 +5,7 @@ from groq import Groq
 
 
 class StudyPackWorkflow:
-
-    def __init__(self, api_key=None, model="llama-3.3-70b-versatile"):
+def __init__(self, api_key=None, model="openai/gpt-oss-20b"):
 
         api_key = api_key or os.getenv("GROQ_API_KEY")
 
