@@ -45,6 +45,7 @@ Review → Refinement.
 st.divider()
 
 
+
 # -----------------------------------
 # API CONFIGURATION
 # -----------------------------------
@@ -55,26 +56,28 @@ with st.sidebar:
 
     st.markdown("### Groq API")
 
-    api_key = st.text_input(
-        "Enter your Groq API Key",
-        type="password",
-        value=st.secrets.get(
+    try:
+        default_key = st.secrets.get(
             "GROQ_API_KEY",
             os.getenv("GROQ_API_KEY", "")
         )
+    except Exception:
+        default_key = os.getenv("GROQ_API_KEY", "")
+
+    api_key = st.text_input(
+        "Enter your Groq API Key",
+        type="password",
+        value=default_key
     )
 
-  
-model = st.selectbox(
-    "Select AI Model",
-    [
-        "openai/gpt-oss-20b",
-        "openai/gpt-oss-120b",
-        "qwen/qwen3.8-27b"
-    ],
-    index=0
-)
-
+    model = st.selectbox(
+        "Select AI Model",
+        [
+            "openai/gpt-oss-20b",
+            "openai/gpt-oss-120b"
+        ],
+        index=0
+    )
 
     st.caption(
         "Your API key is used for the current session. "
@@ -87,6 +90,7 @@ model = st.selectbox(
 # -----------------------------------
 
 st.header("🎯 Personalize Your Study Pack")
+
 
 with st.form("study_form"):
 
