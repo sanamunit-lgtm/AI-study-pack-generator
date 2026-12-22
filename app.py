@@ -64,14 +64,17 @@ with st.sidebar:
         )
     )
 
-    model = st.selectbox(
-        "Select AI Model",
-        [
-            "llama-3.3-70b-versatile",
-            "openai/gpt-oss-20b",
-            "qwen/qwen3-32b"
-        ]
-    )
+  
+model = st.selectbox(
+    "Select AI Model",
+    [
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b"
+    ],
+    index=0
+)
+
 
     st.caption(
         "Your API key is used for the current session. "
